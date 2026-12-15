@@ -141,7 +141,8 @@ void XEmbedScreensaver::launchEmbedProcess()
             { KLOG_INFO() << "embed process state: " << state; });
     connect(m_embedProcess, &QProcess::readyReadStandardError, this, [this]()
             { KLOG_INFO() << "embed process has error:" << m_embedProcess->readAllStandardError(); });
-    connect(m_embedProcess, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [this](int exitCode, QProcess::ExitStatus exitStatus)
+    const auto finished = static_cast<void (QProcess::*)(int, QProcess::ExitStatus)>(&QProcess::finished);
+    connect(m_embedProcess, finished, this, [this](int exitCode, QProcess::ExitStatus exitStatus)
             { KLOG_WARNING() << "embed process finished, exitCode:" << exitCode << "exitStatus:" << exitStatus; });
     m_embedProcess->start(m_embedProcessPath, launchArgs);
 }

@@ -47,5 +47,25 @@
             <default>"classical"</default>
             <description>Screensaver Theme(classical/xembed-$(xscreensaver-name))</description>
         </key>
+
+        <!-- 是否使用动态截图模糊作为锁屏/屏保背景，缺省保持原有静态背景 -->
+        <key name="dynamic-background-enabled" type="b">
+            <default>false</default>
+            <description>Whether to use dynamically captured and blurred background</description>
+        </key>
+
+        <!-- 静态及动态背景共用半径，与 C++（Prefs）默认值 35、合法范围 1-100 保持一致 -->
+        <key name="dynamic-background-blur-radius" type="i">
+            <default>35</default>
+            <range min="1" max="100"/>
+            <description>Blur radius for static and dynamic backgrounds</description>
+        </key>
+
+        <!-- 背景精细模糊工作图的降采样倍率；1 表示原分辨率，4 表示宽高各 1/4 -->
+        <key name="dynamic-background-downsample-factor" type="i">
+            <default>4</default>
+            <range min="1" max="8"/>
+            <description>Downsample factor for refined static and dynamic background blur</description>
+        </key>
     </schema>
 </schemalist>
