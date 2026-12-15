@@ -29,6 +29,7 @@
 #include <qt5-log-i.h>
 #include <sys/stat.h>
 #include <QApplication>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QGSettings>
@@ -387,6 +388,9 @@ Window *ScreenManager::createWindowForScreen(QScreen *screen, const BackgroundDa
     if (existing.value().window != nullptr)
         return existing.value().window;
 
+    const ScreenToken token = existing.value().info.token;
+    QElapsedTimer timer;
+    timer.start();
     auto window = new Window(m_prefs->getEnableAnimation(), screen);
     connect(window, &Window::mouseEnter, this, &ScreenManager::handleWindowMouseEnter);
     m_screenStates[screen].window = window;
@@ -400,6 +404,11 @@ Window *ScreenManager::createWindowForScreen(QScreen *screen, const BackgroundDa
 
     window->show();
     window->raise();
+
+    KLOG_INFO() << "background window_created"
+                << "token" << token
+                << "size" << window->size()
+                << "elapsed_ms" << timer.elapsed();
 
     return window;
 }
@@ -443,16 +452,27 @@ bool ScreenManager::activate()
     }
 
     // 入口一次记录本轮配置与规模，内存不足时据最后一条日志定位阶段
-    KLOG_INFO() << "activate background:" << QGuiApplication::screens().size() << "screens"
+    QElapsedTimer timer;
+    timer.start();
+    KLOG_INFO() << "background activation_begin"
+                << "screens" << QGuiApplication::screens().size()
                 << "dynamic" << m_prefs->getDynamicBackgroundEnabled()
                 << "radius" << m_prefs->getDynamicBackgroundBlurRadius()
-                << "downsample" << m_prefs->getDynamicBackgroundDownsampleFactor();
+                << "factor" << m_prefs->getDynamicBackgroundDownsampleFactor();
 
     // 先 prepareScreens 再 createWindows；主线程同步且不重入事件循环，增删不会在建窗途中同步分发
     const QHash<ScreenToken, BackgroundData> backgrounds = prepareScreens();
     createWindows(backgrounds);
 
-    KLOG_INFO() << "cover windows ready:" << m_screenStates.size() << "screens";
+    int windows = 0;
+    for (auto it = m_screenStates.constBegin(); it != m_screenStates.constEnd(); ++it)
+    {
+        if (it.value().window != nullptr)
+            ++windows;
+    }
+    KLOG_INFO() << "background activation_windows_ready"
+                << "screens" << windows
+                << "elapsed_ms" << timer.elapsed();
 
     const auto primaryState = m_screenStates.constFind(qApp->primaryScreen());
     m_currentWindow = primaryState == m_screenStates.constEnd() ? nullptr : primaryState.value().window;

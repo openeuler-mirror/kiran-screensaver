@@ -94,3 +94,17 @@ In static mode, the screensaver shows the sharp wallpaper. The static blur layer
 - The raw desktop capture lives only briefly in process memory: it is never written to disk or logged. A blurred result is not anonymisation; sensitive environments should keep the static background.
 - The capture backend supports X11 (Qt `xcb`) only. Dynamic backgrounds stay disabled on Wayland sessions, and hardware overlays or protected content are not guaranteed to be captured.
 - Configuration is read once per activation; changes made while locked take effect on the next activation cycle.
+
+### Background performance logs
+
+On lock-screen or screensaver activation, the service logs the following events at INFO level for observing the production path:
+
+| Log event | Fields and meaning |
+| --- | --- |
+| `background activation_begin` | Activation entry: screen count, dynamic background switch, blur radius, downsample factor |
+| `background coarse_ready` | Synchronous coarse blur done: token, request, static, image size, success, elapsed_ms |
+| `background window_created` | Overlay window created for one screen: token, window size, elapsed_ms |
+| `background activation_windows_ready` | Overlay windows created for this activation: successful window count, elapsed_ms since activation entry |
+| `background fine_arrived` | GUI received a current valid refined result: token, request, static, image size, success |
+
+`elapsed_ms` covers only the named stage; coarse timing excludes capture. Coarse and refined results are correlated by token, request and log timestamp rather than by a separate refinement timer. Window creation does not mean the screen has displayed its first frame or that input is grabbed. Logs contain neither captured content nor authentication information.

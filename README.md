@@ -94,3 +94,17 @@ gsettings set com.kylinsec.kiran.screensaver dynamic-background-downsample-facto
 - 原始桌面截图只在进程内存中短暂存在，不写入磁盘、不记录到日志。模糊结果不等于脱敏，敏感环境建议保持静态背景。
 - 截图后端仅支持 X11（Qt `xcb`）；Wayland 会话不启用动态背景，也不承诺捕获硬件 overlay 或受保护内容。
 - 配置在每次激活入口读取一次，锁定期间修改不会重建当前背景，下一激活周期生效。
+
+### 背景性能日志
+
+锁屏或屏保激活时，服务在 INFO 级别记录以下事件，用于观测真实业务路径：
+
+| 日志事件 | 字段与含义 |
+| --- | --- |
+| `background activation_begin` | 激活入口：屏幕数、动态背景开关、模糊半径、降采样倍率 |
+| `background coarse_ready` | 同步粗图完成：token、request、static、图像尺寸、success、elapsed_ms |
+| `background window_created` | 单屏覆盖窗口建立完成：token、窗口尺寸、elapsed_ms |
+| `background activation_windows_ready` | 本轮覆盖窗口建立完成：成功窗口数、自激活入口起的 elapsed_ms |
+| `background fine_arrived` | GUI 收到当前有效精修结果：token、request、static、图像尺寸、success |
+
+`elapsed_ms` 仅覆盖对应阶段，粗图耗时不包括截图。粗图与精修通过 token、request 及日志时间戳关联，不单独计时。建窗完成不代表屏幕首帧已显示或输入已 Grab。日志不包含截图内容或认证信息。
