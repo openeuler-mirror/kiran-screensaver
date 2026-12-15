@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 最小化的 appearance schema，仅提供 Prefs 读取的键，供 Prefs 单元测试隔离使用。 -->
+<schemalist>
+    <schema id="com.kylinsec.kiran.appearance" path="/com/kylinsec/kiran/appearance/">
+        <key name="lock-screen-background" type="s">
+            <default>"/usr/share/backgrounds/kiran/default.jpg"</default>
+            <description>Lock screen background image path</description>
+        </key>
+    </schema>
+</schemalist>

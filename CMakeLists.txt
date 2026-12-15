@@ -2,6 +2,9 @@ cmake_minimum_required(VERSION 3.5)
 
 project(kiran-screensaver)
 
+# 顶层注册测试，保证可以直接在构建根目录执行 ctest
+enable_testing()
+
 # 屏幕保护以及解锁窗口分开触发 适用于>=KiranUI2.6
 option(SPLIT_SCREENSAVER_AND_LOCK "Split screensavers and lock windows" OFF)
 if(SPLIT_SCREENSAVER_AND_LOCK)
