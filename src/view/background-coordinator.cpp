@@ -19,6 +19,7 @@
 
 #include <qt5-log-i.h>
 
+#include <QElapsedTimer>
 #include <QImageReader>
 #include <QString>
 #include <QtGlobal>
@@ -182,7 +183,16 @@ BackgroundCoordinator::PreparedBlur BackgroundCoordinator::prepareBlur(
     // 同屏新请求覆盖旧 requestId；迟到的旧结果在 handleBlurResult 中丢弃。
     task.id.requestId = ++m_nextRequestId;
 
+    QElapsedTimer timer;
+    timer.start();
     const BlurResult coarse = m_processor->renderCoarse(task, image);
+    KLOG_INFO() << "background coarse_ready"
+                << "token" << task.id.screenToken
+                << "request" << task.id.requestId
+                << "static" << task.staticWallpaper
+                << "size" << coarse.image.size()
+                << "success" << coarse.success()
+                << "elapsed_ms" << timer.elapsed();
     PreparedBlur result;
     if (coarse.success())
         result.coarseImage = coarse.image;
@@ -240,6 +250,13 @@ void BackgroundCoordinator::handleBlurResult(const BlurResult& result)
 
     const PendingRequest request = *it;
     m_pendingRequests.erase(it);
+
+    KLOG_INFO() << "background fine_arrived"
+                << "token" << result.id.screenToken
+                << "request" << result.id.requestId
+                << "static" << (request.mode == BackgroundMode::BlurTransition)
+                << "size" << result.image.size()
+                << "success" << result.success();
 
     if (result.success())
     {
