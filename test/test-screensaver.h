@@ -16,7 +16,6 @@
 #include <QProcess>
 #include <QTest>
 
-
 class KiranScreenSaverProxy;
 namespace Kiran
 {
@@ -36,12 +35,18 @@ private slots:
 
     void testLock();
     void testUnlock();
-    
+
     void testActivate();
     void testDeactivate();
+    void testLockFromDesktop();
+    void testLockAfterScreensaverActive();
+    void testRepeatedLockWhenLockerHidden();
+    void testRepeatedLockWhenLockerShown();
+    void testIdleCancelTimerDoesNotReleaseNewGrab();
+
 public:
-    Manager* manager;
-    KiranScreenSaverProxy* kiranScreenSaverProxy;
+    Manager* manager = nullptr;
+    KiranScreenSaverProxy* kiranScreenSaverProxy = nullptr;
     uint inhibitorCookie = 0;
 };
 

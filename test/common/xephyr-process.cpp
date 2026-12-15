@@ -20,6 +20,7 @@ bool XephyrProcess::isXephyrReady = false;
 XephyrProcess* XephyrProcess::xephyrProcess = nullptr;
 
 #define XEPHYR_DISPLAY ":99"
+#define XEPHYR_DISPLAY_ENV "KIRAN_TEST_XEPHYR_DISPLAY"
 #define XEPHYR_INIT_TIMEOUT 2000
 #define XEPHYR_INIT_INTERVAL 100
 
@@ -51,10 +52,16 @@ bool XephyrProcess::initXephyr()
     action.sa_flags = SA_SIGINFO | SA_RESTART;
     sigaction(SIGUSR1, &action, NULL);
 
+    // 默认使用固定显示号；需要与外部 Xvfb 显示号隔离时由 CTest 显式覆盖。
+    const QByteArray displayOverride = qgetenv(XEPHYR_DISPLAY_ENV);
+    const QString displayName = displayOverride.isEmpty()
+                                    ? QStringLiteral(XEPHYR_DISPLAY)
+                                    : QString::fromLocal8Bit(displayOverride);
+
     // 运行内嵌Xserver
     QScopedPointer<XephyrProcess> process(new XephyrProcess());
     process->start("/usr/bin/Xephyr", QStringList() << "-screen"
-                                                    << "1024x768" << XEPHYR_DISPLAY << "-ac",
+                                                    << "1024x768" << displayName << "-ac",
                    QIODevice::ReadOnly);
     process->waitForStarted();
     if (process->state() != QProcess::Running)
@@ -80,16 +87,20 @@ bool XephyrProcess::initXephyr()
     sigaction(SIGUSR1, &default_action, NULL);
 
     XephyrProcess::xephyrProcess = process.take();
+    // 退出时既要停止子进程，也要释放 QProcess 本身，否则 LSan 会把测试基建记为泄漏
     qAddPostRoutine(+[]()
                     {
-                        if (XephyrProcess::xephyrProcess)
-                        {
-                            XephyrProcess::xephyrProcess->kill();
-                            XephyrProcess::xephyrProcess = nullptr;
-                        }
+                        XephyrProcess* XephyrProcessPtr = XephyrProcess::xephyrProcess;
+                        if (!XephyrProcessPtr)
+                            return;
+
+                        XephyrProcess::xephyrProcess = nullptr;
+                        XephyrProcessPtr->kill();
+                        XephyrProcessPtr->waitForFinished(1000);
+                        delete XephyrProcessPtr;
                     });
 
-    qputenv("DISPLAY", XEPHYR_DISPLAY);
+    qputenv("DISPLAY", displayName.toLocal8Bit());
     return true;
 }
 
