@@ -12,7 +12,7 @@
  * Author:     liuxinhao <liuxinhao@kylinos.com.cn>
  */
 
-#ifndef  __KS_ANIMATION_DEFINE_H__
+#ifndef __KS_ANIMATION_DEFINE_H__
 #define __KS_ANIMATION_DEFINE_H__
 
 // ----显示解锁框系列动画相关参数----
@@ -23,6 +23,8 @@
 #define BACKGROUND_BLUR_ANIMATION_DELAY_MS 400
 // 背景窗口模糊动画时间
 #define BACKGROUND_BLUR_ANIMATION_DURATION_MS 400
+// 静态/动态有效背景首次上屏时的淡入时间
+#define BACKGROUND_FADE_IN_DURATION_MS 200
 
 // 解锁框淡入动画延时时间
 #define UNLOCK_DIALOG_FADE_IN_ANIMATION_DELAY_MS 300
@@ -45,4 +47,4 @@
 
 // ----进入屏保----
 
-#endif //__KS_ANIMATION_DEFINE_H__
+#endif  //__KS_ANIMATION_DEFINE_H__
