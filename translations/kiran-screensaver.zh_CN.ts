@@ -19,12 +19,12 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/screensaver/classical-screensaver.cpp" line="42"/>
+        <location filename="../src/screensaver/classical-screensaver.cpp" line="43"/>
         <source>Click to unlock</source>
         <translation>点击解锁</translation>
     </message>
     <message>
-        <location filename="../src/screensaver/classical-screensaver.cpp" line="55"/>
+        <location filename="../src/screensaver/classical-screensaver.cpp" line="60"/>
         <source>MM-dd dddd</source>
         <translation type="unfinished"></translation>
     </message>

@@ -16,13 +16,17 @@
 #include <QVBoxLayout>
 #include <QLabel>
 
+#include "text-shadow.h"
+
 using namespace Kiran::ScreenSaver;
 
 FloatLabel::FloatLabel(QWidget *parent)
     : FloatWidget(parent)
 {
     auto layout = new QVBoxLayout(this);
-    layout->setMargin(0);
+    // 预留阴影扩散空间，避免子 Effect 被 FloatLabel 自身边界裁剪；
+    // 四边对称，图标与文字在锚点上的可见位置不变
+    layout->setContentsMargins(8, 8, 8, 8);
     layout->setSpacing(8);
 
     m_labelPixmap = new QLabel(this);
@@ -33,6 +37,7 @@ FloatLabel::FloatLabel(QWidget *parent)
     m_labelText->setStyleSheet("QLabel{font-family:Noto Sans CJK SC Light; font-size:14px;color:#fefefe;}");
     m_labelText->setAlignment(Qt::AlignCenter);
     layout->addWidget(m_labelText,Qt::AlignHCenter);
+    installTextShadow(m_labelText);
 
     adjustSize();
 }

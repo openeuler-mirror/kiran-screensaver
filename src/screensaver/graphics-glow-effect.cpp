@@ -58,6 +58,8 @@ void GraphicsGlowEffect::draw(QPainter *painter)
     // 直接绘制QGraphicsEffectSource中取来的Pixmap
     if ((blurRadius() + distance()) <= 0) {
         painter->drawPixmap(offset,sourcePx);
+        // 父Effect依赖此分支按m_opacity绘制源图，绘制完成后必须恢复原透明度
+        painter->setOpacity(restoreOpacity);
         return;
     }
 

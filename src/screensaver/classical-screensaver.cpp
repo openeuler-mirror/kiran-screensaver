@@ -15,6 +15,7 @@
 #include <QDateTime>
 #include "float-label.h"
 #include "qt5-log-i.h"
+#include "text-shadow.h"
 #include "ui_classical-screensaver.h"
 
 namespace Kiran
@@ -43,6 +44,10 @@ void ClassicalScreensaver::init()
     m_floatingLabel->setPixmap(QPixmap(":/kiran-screensaver/images/arrow.svg"), QSize(16, 16));
     // 减少CPU占用
     // m_floatingLabel->start();
+
+    // 时间与日期文字使用统一阴影；整窗父 Effect 与透明度动画保持不变
+    installTextShadow(ui->label_time);
+    installTextShadow(ui->label_date);
 
     connect(this, &ScreensaverBase::updateTime, this, &ClassicalScreensaver::processUpdateTime);
     startUpdateTimeDateTimer();

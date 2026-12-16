@@ -13,27 +13,35 @@
  */
 #include "screen-manager.h"
 #include "animation-define.h"
+#include "background-coordinator.h"
+#include "background-processor.h"
 #include "fade.h"
 #include "grab.h"
 #include "kiran_appearance_proxy.h"
 #include "locker-interface.h"
 #include "plugin-interface.h"
 #include "prefs.h"
+#include "screen-capture.h"
 #include "screensaver/screensaver-factory.h"
 #include "visibility-monitor.h"
 #include "window.h"
 
 #include <qt5-log-i.h>
+#include <sys/stat.h>
 #include <QApplication>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QGSettings>
+#include <QGuiApplication>
 #include <QKeyEvent>
 #include <QPluginLoader>
 #include <QScreen>
+#include <QSet>
 #include <QStateMachine>
 #include <QTimer>
-#include <sys/stat.h>
+
+#include <utility>
 
 #include "config.h"
 
@@ -102,33 +110,43 @@ QString defaultLockerPluginPath()
 {
     return QString(SCREENSAVER_PLUGIN_DIR) + "/libkiran-screensaver-dialog.so";
 }
+
 }  // namespace
 
+ScreenManager::ScreenManager(Fade *fade, QObject *parent)
+    : ScreenManager(fade, ScreenCapture::capture,
+                    std::unique_ptr<BackgroundProcessor>(new BackgroundProcessor), parent)
+{
+}
+
 ScreenManager::ScreenManager(Fade *fade,
+                             CaptureFunction capture,
+                             std::unique_ptr<BackgroundProcessor> processor,
                              QObject *parent)
     : QObject(parent),
       m_prefs(Prefs::getInstance()),
-      m_fade(fade)
+      m_fade(fade),
+      m_visibilityMonitor(VisibilityMonitor::instance()),
+      m_coordinator(new BackgroundCoordinator(m_prefs, std::move(capture), std::move(processor)))
 {
-    connect(m_prefs, &Prefs::lockScreenBackgroundChanged, this, &ScreenManager::loadBackground);
-    loadBackground();
+    connect(m_coordinator.get(), &BackgroundCoordinator::backgroundReady,
+            this, &ScreenManager::applyBackground);
+    connect(m_visibilityMonitor, &VisibilityMonitor::restackedNeedRaise,
+            this, &ScreenManager::raiseAllWindows);
 
     QApplication::instance()->installEventFilter(this);
-
-    m_visibilityMonitor = VisibilityMonitor::instance();
-    connect(m_visibilityMonitor, &VisibilityMonitor::restackedNeedRaise,
-            [this]()
-            {
-                for (auto iter : m_windowMap)
-                {
-                    iter->raiseDelay();
-                }
-            });
 }
 
 ScreenManager::~ScreenManager()
 {
-    destroyWindows();
+    // 先断增删信号，避免拆除期进入热插拔处理
+    disconnect(qApp, &QApplication::screenAdded, this, &ScreenManager::handleScreenAdded);
+    disconnect(qApp, &QApplication::screenRemoved, this, &ScreenManager::handleScreenRemoved);
+
+    // 先撤背景交付，再拆窗与监听，避免拆除期回调访问已释放对象
+    m_coordinator->clearBackgrounds();
+    clearScreens();
+    m_coordinator.reset();
 }
 
 bool ScreenManager::init()
@@ -230,7 +248,7 @@ bool ScreenManager::setLockActive(bool lockActive)
             m_lockerInterface->setAnimationDelay(UNLOCK_DIALOG_FADE_IN_ANIMATION_DELAY_MS, UNLOCK_DIALOG_FADE_OUT_ANIMATION_DELAY_MS);
             m_lockerInterface->setAnimationDuration(UNLOCK_DIALOG_FADE_IN_ANIMATION_DURATION_MS, UNLOCK_DIALOG_FADE_OUT_ANIMATION_DURATION_MS);
             m_lockerInterface->setEnableSwitch(m_prefs->getCanUserSwitch());
-            moveContentToWindow(m_currentWindow);
+            reparentAndGrab(m_currentWindow);
         }
     }
     else
@@ -241,6 +259,7 @@ bool ScreenManager::setLockActive(bool lockActive)
     }
 
     m_lockActive = lockActive;
+    updateBlurRequests();
     return true;
 };
 
@@ -277,7 +296,7 @@ void ScreenManager::setLockVisible(bool lockVisible)
             m_screensaver->setMaskState(true);
     }
 
-    setBackgroundWindowBlured(m_currentWindow);
+    updateBlurRequests();
 }
 
 bool ScreenManager::getLockVisible()
@@ -318,12 +337,23 @@ void Kiran::ScreenSaver::ScreenManager::setScreenSaverActive(bool active)
 
 void ScreenManager::handleScreenAdded(QScreen *screen)
 {
-    if (!m_active)
+    if (!m_active || screen == nullptr)
+        return;
+
+    const ScreenState &state = registerScreen(screen);
+    const ScreenToken token = state.info.token;
+    const QSize targetSize = state.info.geometry.size();
+    Window *newWindow = createWindowForScreen(screen);
+    if (newWindow == nullptr)
     {
+        m_coordinator->forgetScreen(token);
         return;
     }
 
-    Window *newWindow = createWindowForScreen(screen);
+    // 先建立覆盖窗的安全底，再同步准备并应用本轮静态背景。
+    const BackgroundData background = m_coordinator->prepareStaticBackground(token, targetSize);
+    newWindow->applyBackground(background);
+
     if (m_currentWindow == nullptr)
     {
         moveContentToWindow(newWindow);
@@ -337,49 +367,79 @@ void ScreenManager::handleScreenRemoved(QScreen *screen)
         return;
     }
 
-    deleteWindowForScreen(screen);
+    // 先撤该屏背景资格，再注销本地状态与窗口
+    const auto state = m_screenStates.constFind(screen);
+    if (state != m_screenStates.constEnd())
+    {
+        m_coordinator->forgetScreen(state->info.token);
+    }
+
+    removeScreen(screen);
 }
 
-Window *ScreenManager::createWindowForScreen(QScreen *screen)
+Window *ScreenManager::createWindowForScreen(QScreen *screen, const BackgroundData *initial)
 {
+    if (screen == nullptr)
+        return nullptr;
+
+    const auto existing = m_screenStates.constFind(screen);
+    if (existing == m_screenStates.constEnd())
+        return nullptr;
+    if (existing.value().window != nullptr)
+        return existing.value().window;
+
+    const ScreenToken token = existing.value().info.token;
+    QElapsedTimer timer;
+    timer.start();
     auto window = new Window(m_prefs->getEnableAnimation(), screen);
     connect(window, &Window::mouseEnter, this, &ScreenManager::handleWindowMouseEnter);
+    m_screenStates[screen].window = window;
 
-    KLOG_DEBUG() << "create window for screen:" << window->objectName();
+    KLOG_DEBUG() << "create window for screen:" << window->objectName()
+                 << screen->name() << screen->geometry() << "dpr" << screen->devicePixelRatio();
 
-    window->setScreen(screen);
-    window->setBackground(m_background);
+    if (initial != nullptr)
+        window->applyBackground(*initial);
     m_visibilityMonitor->monitor(window->winId());
 
     window->show();
     window->raise();
 
-    m_windowMap.insert(screen, window);
+    KLOG_INFO() << "background window_created"
+                << "token" << token
+                << "size" << window->size()
+                << "elapsed_ms" << timer.elapsed();
 
     return window;
 }
 
-void ScreenManager::deleteWindowForScreen(QScreen *screen)
+void ScreenManager::removeScreen(QScreen *screen)
 {
-    auto iter = m_windowMap.find(screen);
-    if (iter != m_windowMap.end())
-    {
-        auto screenBackground = iter.value();
-        m_windowMap.erase(iter);
+    auto iter = m_screenStates.find(screen);
+    if (iter == m_screenStates.end())
+        return;
 
-        // 若是当前内容窗口所在的屏幕被移除时，将内容窗口移动到另一个屏幕上
-        if (m_currentWindow == screenBackground)
-        {
-            Window *newScreenBackground = nullptr;
-            if (m_windowMap.size() > 0)
-            {
-                newScreenBackground = m_windowMap.values().at(0);
-            }
-            moveContentToWindow(newScreenBackground);
-            m_currentWindow = newScreenBackground;
-        }
-        m_visibilityMonitor->unmonitor(screenBackground->winId());
-        delete screenBackground;
+    // 先注销屏幕，避免资源释放期间的同步回调访问已失效状态。
+    Window *window = iter->window;
+    m_screenStates.erase(iter);
+    screen->disconnect(this);
+
+    if (window == nullptr)
+        return;
+
+    if (m_currentWindow == window)
+        moveContentToDefaultWindow();
+
+    m_visibilityMonitor->unmonitor(window->winId());
+    delete window;
+}
+
+void ScreenManager::raiseAllWindows()
+{
+    for (auto it = m_screenStates.constBegin(); it != m_screenStates.constEnd(); ++it)
+    {
+        if (it.value().window != nullptr)
+            it.value().window->raiseDelay();
     }
 }
 
@@ -391,31 +451,58 @@ bool ScreenManager::activate()
         return false;
     }
 
-    // 创建背景窗口覆盖所有的屏幕
-    createWindows();
+    // 入口一次记录本轮配置与规模，内存不足时据最后一条日志定位阶段
+    QElapsedTimer timer;
+    timer.start();
+    KLOG_INFO() << "background activation_begin"
+                << "screens" << QGuiApplication::screens().size()
+                << "dynamic" << m_prefs->getDynamicBackgroundEnabled()
+                << "radius" << m_prefs->getDynamicBackgroundBlurRadius()
+                << "factor" << m_prefs->getDynamicBackgroundDownsampleFactor();
 
-    auto findPrimaryWindowIter = m_windowMap.find(qApp->primaryScreen());
-    Window *defaultWindow = findPrimaryWindowIter == m_windowMap.end() ? nullptr : findPrimaryWindowIter.value();
-    m_currentWindow = defaultWindow;
+    // 先 prepareScreens 再 createWindows；主线程同步且不重入事件循环，增删不会在建窗途中同步分发
+    const QHash<ScreenToken, BackgroundData> backgrounds = prepareScreens();
+    createWindows(backgrounds);
 
-    connect(qApp, &QApplication::screenAdded, this, &ScreenManager::handleScreenAdded);
-    connect(qApp, &QApplication::screenRemoved, this, &ScreenManager::handleScreenRemoved);
+    int windows = 0;
+    for (auto it = m_screenStates.constBegin(); it != m_screenStates.constEnd(); ++it)
+    {
+        if (it.value().window != nullptr)
+            ++windows;
+    }
+    KLOG_INFO() << "background activation_windows_ready"
+                << "screens" << windows
+                << "elapsed_ms" << timer.elapsed();
 
-    // 屏保激活,应延迟复位
-    QTimer::singleShot(500, [this]()
-                       { m_fade->reset(); });
+    const auto primaryState = m_screenStates.constFind(qApp->primaryScreen());
+    m_currentWindow = primaryState == m_screenStates.constEnd() ? nullptr : primaryState.value().window;
 
+    // 延迟复位 gamma；即便期间已快速解锁也须恢复
+    QTimer::singleShot(500, this, [this]()
+                       {
+                           if (m_fade)
+                               m_fade->reset();
+                       });
+
+    // 先置 active 再返回事件循环，保证初始数据应用后才消费精修结果
     m_active = true;
     return true;
 }
 
-void ScreenManager::createWindows()
+void ScreenManager::createWindows(const QHash<ScreenToken, BackgroundData>& backgrounds)
 {
-    auto screens = qApp->screens();
-
-    for (auto &screen : screens)
+    for (QScreen *screen : qApp->screens())
     {
-        createWindowForScreen(screen);
+        if (screen == nullptr)
+            continue;
+
+        const auto state = m_screenStates.constFind(screen);
+        if (state == m_screenStates.constEnd())
+            continue;
+
+        const auto background = backgrounds.constFind(state->info.token);
+        createWindowForScreen(screen,
+                              background == backgrounds.constEnd() ? nullptr : &background.value());
     }
 }
 
@@ -427,30 +514,34 @@ bool ScreenManager::deactivate()
         return false;
     }
 
+    // 先断增删信号，避免清理期进入热插拔处理
     disconnect(qApp, &QApplication::screenAdded, this, &ScreenManager::handleScreenAdded);
     disconnect(qApp, &QApplication::screenRemoved, this, &ScreenManager::handleScreenRemoved);
+
+    // 先撤销本轮背景请求并取消排队任务，再做解锁清理；普通解锁不等待工作线程
+    m_coordinator->clearBackgrounds();
+    // 快速解锁不能等 500ms 定时器，立即恢复可能已降低的 gamma
+    if (m_fade)
+        m_fade->reset();
 
     setLockActive(false);
     setScreenSaverActive(false);
 
     Grab::getInstance()->releaseGrab();
 
-    destroyWindows();
+    clearScreens();
 
-    m_currentWindow = nullptr;
     m_active = false;
     return true;
 }
 
-void ScreenManager::destroyWindows()
+void ScreenManager::clearScreens()
 {
-    for (auto iter = m_windowMap.begin();
-         iter != m_windowMap.end();)
-    {
-        m_visibilityMonitor->unmonitor(iter.value()->winId());
-        delete iter.value();
-        m_windowMap.erase(iter++);
-    }
+    // 整体拆除不迁移、不重新 Grab，须先失效当前内容窗指针
+    m_currentWindow = nullptr;
+    const QList<QScreen *> screens = m_screenStates.keys();
+    for (QScreen *screen : screens)
+        removeScreen(screen);
 }
 
 bool ScreenManager::eventFilter(QObject *watched, QEvent *event)
@@ -473,53 +564,43 @@ bool ScreenManager::eventFilter(QObject *watched, QEvent *event)
 // NOTE:在事件过滤之中删除某些控件并且该控件同时是事件的接收者需要过滤该事件，避免崩溃
 bool ScreenManager::eventFilterActivate(QObject *watched, QEvent *event)
 {
-    if (!m_active || (event->type() != QEvent::MouseButtonPress && event->type() != QEvent::KeyPress))
+    if (!m_active)
         return false;
 
-    // 若解锁框已被激活　按键和鼠标事件触发解锁框显示
-    // 若解锁款未被激活　按键和鼠标时间应该设置KSListener　deactivate,取消掉屏保
-    if (event->type() == QEvent::MouseButtonPress)
+    const QEvent::Type type = event->type();
+    if (type != QEvent::MouseButtonPress && type != QEvent::KeyPress)
+        return false;
+
+    // 未进入锁定流程：按键和点击都表示请求取消屏保，交由 KSListener 执行退出
+    if (!getLockActive())
     {
-        if (getLockActive() && !getLockVisible())
-        {
-            setLockVisible(true);
-            return true;
-        }
-        else if (!getLockActive())
-        {
-            emit sigReqDeactivated();
-            return true;
-        }
-    }
-    else if (event->type() == QEvent::KeyPress)
-    {
-        auto keyEvent = dynamic_cast<QKeyEvent *>(event);
-        if (!getLockActive())
-        {
-            emit sigReqDeactivated();
-            return true;
-        }
-        else
-        {
-            // 屏保未激活时，不处理键盘切换屏保/锁屏
-            if (!getScreenSaverActive())
-            {
-                return false;
-            }
-            else if (getLockActive() && getLockVisible() && keyEvent->key() == Qt::Key_Escape)
-            {
-                setLockVisible(false);
-                return true;
-            }
-            else if (getLockActive() && !getLockVisible())
-            {
-                setLockVisible(true);
-                return true;
-            }
-        }
+        emit sigReqDeactivated();
+        return true;
     }
 
-    return false;
+    const bool keyPress = (type == QEvent::KeyPress);
+    // 屏保未激活时键盘不参与界面切换；该判断必须先于唤出逻辑，否则仅锁屏状态下按键会弹出认证框
+    if (keyPress && !getScreenSaverActive())
+        return false;
+
+    // 已锁定但认证框隐藏：按键和点击都用于唤出认证框
+    if (!getLockVisible())
+    {
+        setLockVisible(true);
+        return true;
+    }
+
+    // 认证框已显示：鼠标点击不拦截，交给认证框自身处理
+    if (!keyPress)
+        return false;
+
+    // 认证框已显示时仅 Esc 退回屏保；其余按键交给认证框输入密码
+    auto keyEvent = dynamic_cast<QKeyEvent *>(event);
+    if (keyEvent == nullptr || keyEvent->key() != Qt::Key_Escape)
+        return false;
+
+    setLockVisible(false);
+    return true;
 }
 
 bool ScreenManager::eventFilterCurrentWindowResize(QObject *watched, QEvent *event)
@@ -534,6 +615,33 @@ bool ScreenManager::eventFilterCurrentWindowResize(QObject *watched, QEvent *eve
 }
 
 void ScreenManager::moveContentToWindow(Window *window)
+{
+    reparentAndGrab(window);
+    updateBlurRequests();
+}
+
+void ScreenManager::moveContentToDefaultWindow()
+{
+    Window *replacement = nullptr;
+    QScreen *primary = qApp->primaryScreen();
+    for (auto candidate = m_screenStates.constBegin(); candidate != m_screenStates.constEnd(); ++candidate)
+    {
+        Window *candidateWindow = candidate.value().window;
+        if (candidateWindow == nullptr)
+            continue;
+
+        if (candidate.key() == primary)
+        {
+            replacement = candidateWindow;
+            break;
+        }
+        if (replacement == nullptr)
+            replacement = candidateWindow;
+    }
+    moveContentToWindow(replacement);
+}
+
+bool ScreenManager::reparentAndGrab(Window *window)
 {
     m_currentWindow = window;
 
@@ -550,27 +658,20 @@ void ScreenManager::moveContentToWindow(Window *window)
         m_lockerInterface->get_widget_ptr()->stackUnder(m_screensaver);
     }
 
-    if (m_lockerVisible)
-    {
-        setBackgroundWindowBlured(m_currentWindow);
-    }
-
+    bool grabbed = false;
     if (m_currentWindow)
     {
-        if (!Grab::getInstance()->grabWindow(m_currentWindow->winId(), false))
-        {
+        grabbed = Grab::getInstance()->grabWindow(m_currentWindow->winId(), false);
+        if (!grabbed)
             KLOG_WARNING() << "grab to current window:" << m_currentWindow->objectName() << "failed!";
-        }
-        else
-        {
-            KLOG_DEBUG() << "grab to current window:" << m_currentWindow->objectName() << "failed!";
-        }
         updateCurrentSubWindowGeometry(window->size());
     }
     else
     {
         Grab::getInstance()->grabRoot(false);
     }
+
+    return grabbed;
 }
 
 void ScreenManager::authenticationPassed()
@@ -597,32 +698,89 @@ void ScreenManager::handleWindowMouseEnter()
     moveContentToWindow(window);
 }
 
-void ScreenManager::setBackgroundWindowBlured(Window *window)
+void ScreenManager::updateBlurRequests()
 {
-    // 设置背景窗口模糊
-    for (auto iter = m_windowMap.begin(); iter != m_windowMap.end(); iter++)
+    for (const auto& state : m_screenStates)
     {
-        if (m_lockerVisible && iter.value() == window)
-        {
-            iter.value()->setBlurBackground(true);
-        }
-        else
-        {
-            iter.value()->setBlurBackground(false);
-        }
+        if (state.window != nullptr)
+            state.window->setBlurBackground(m_lockerVisible && state.window == m_currentWindow);
     }
 }
 
-void ScreenManager::loadBackground()
+const ScreenManager::ScreenState &ScreenManager::registerScreen(QScreen *screen)
 {
-    auto bgPath = m_prefs->getLockScreenBackground();
-    if (!m_background.load(bgPath))
+    auto it = m_screenStates.find(screen);
+    if (it != m_screenStates.end())
+        return it.value();
+
+    ScreenState state;
+    state.info = ScreenInfo::fromScreen(screen, m_nextScreenToken++);
+
+    const auto onChanged = [this, screen]()
     {
-        KLOG_WARNING() << "can't load background," << bgPath;
+        handleScreenPropertiesChanged(screen);
+    };
+    connect(screen, &QScreen::geometryChanged, this, onChanged);
+    connect(screen, &QScreen::logicalDotsPerInchChanged, this, onChanged);
+
+    KLOG_DEBUG() << "register screen" << state.info.token << screen->name();
+    return m_screenStates.insert(screen, state).value();
+}
+
+Window *ScreenManager::windowForToken(ScreenToken token) const
+{
+    for (auto it = m_screenStates.constBegin(); it != m_screenStates.constEnd(); ++it)
+    {
+        if (it->info.token == token)
+            return it.value().window;
+    }
+    return nullptr;
+}
+
+void ScreenManager::applyBackground(ScreenToken token, const BackgroundData &background)
+{
+    // 以窗口存在为交付边界；请求身份由 Coordinator 校验
+    Window *window = windowForToken(token);
+    if (window == nullptr)
+        return;
+
+    window->applyBackground(background);
+}
+
+void ScreenManager::handleScreenPropertiesChanged(QScreen *screen)
+{
+    auto state = m_screenStates.find(screen);
+    if (state == m_screenStates.end())
+        return;
+
+    ScreenInfo &info = state->info;
+    const ScreenInfo current = ScreenInfo::fromScreen(screen, info.token);
+    const bool sizeChanged = current.geometry.size() != info.geometry.size() ||
+                             !qFuzzyCompare(current.devicePixelRatio, info.devicePixelRatio);
+    info = current;
+    if (!m_active || !sizeChanged || !state->window)
+        return;
+
+    Window *window = state->window;
+    const BackgroundData background =
+        m_coordinator->prepareStaticBackground(info.token, info.geometry.size());
+    window->applyBackground(background);
+}
+
+QHash<ScreenToken, BackgroundData> ScreenManager::prepareScreens()
+{
+    QList<ScreenInfo> infos;
+    for (QScreen *screen : QGuiApplication::screens())
+    {
+        if (screen == nullptr)
+            continue;
+
+        infos.append(registerScreen(screen).info);
     }
 
-    for (auto window : m_windowMap.values())
-    {
-        window->setBackground(m_background);
-    }
+    connect(qApp, &QApplication::screenAdded, this, &ScreenManager::handleScreenAdded);
+    connect(qApp, &QApplication::screenRemoved, this, &ScreenManager::handleScreenRemoved);
+
+    // 截图必须早于任何覆盖窗口建立
+    return m_coordinator->prepareBackgrounds(infos);
 }

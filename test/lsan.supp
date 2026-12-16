@@ -1,0 +1,22 @@
+# LeakSanitizer 抑制表：仅覆盖本项目之外或测试进程退出时必然残留的对象。
+#
+# 使用方式（在 ASan 构建目录中执行）：
+#   LSAN_OPTIONS=suppressions=<仓库>/test/lsan.supp \
+#   ASAN_OPTIONS=detect_leaks=1 xvfb-run -a ctest --output-on-failure -j1
+#
+# 原则：不按整个 libQt5* 模块抑制，避免掩盖本项目自身通过 Qt 分配的对象；
+# 只抑制已确认根因位于外部解锁框插件或其创建的 Qt 全局状态的对象。
+
+# kiran-screensaver-dialog 是发行版提供的外部插件，其全局单例与解锁框控件
+# 在测试进程退出时不回收；不属于本仓库代码。
+leak:Kiran::SessionGuard::Locker
+
+# 上述插件创建并持有父对象的 Qt 对象：翻译器、控件及其私有数据。
+leak:QTranslator::QTranslator
+leak:QWidget::QWidget
+leak:QWidgetPrivate::createExtra
+leak:QWidgetPrivate::createTLExtra
+leak:QBrush::init
+leak:QBrush::detach
+leak:QPalette::detach
+leak:QFontDatabase::load

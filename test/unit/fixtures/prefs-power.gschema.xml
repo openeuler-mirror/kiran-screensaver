@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 最小化的 power schema，仅提供 Prefs 读取的键，供 Prefs 单元测试隔离使用。 -->
+<schemalist>
+    <schema id="com.kylinsec.kiran.power" path="/com/kylinsec/kiran/power/">
+        <key name="enable-display-idle-dimmed" type="b">
+            <default>false</default>
+            <description>Whether to dim the display when idle</description>
+        </key>
+    </schema>
+</schemalist>

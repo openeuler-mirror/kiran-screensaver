@@ -14,6 +14,7 @@
 
 #include "window.h"
 #include "animation-define.h"
+#include "static-background.h"
 
 #include <QBoxLayout>
 #include <QPainter>
@@ -22,19 +23,20 @@
 #include <QScreen>
 #include <QTimer>
 #include <QTimerEvent>
+#include <QVariantAnimation>
 #include <QWindow>
 #include <QtMath>
 
 #include <qt5-log-i.h>
-#include <QGraphicsBlurEffect>
 #include <QPropertyAnimation>
 
-QT_BEGIN_NAMESPACE
-// qt源代码中 src/widgets/effects/qpixmapfilter.cpp中定义模糊图像的方法
-Q_WIDGETS_EXPORT void qt_blurImage(QPainter *p, QImage &blurImage, qreal radius, bool quality, bool alphaOnly, int transposed = 0);
-QT_END_NAMESPACE
-
 using namespace Kiran::ScreenSaver;
+
+namespace
+{
+// 静态模糊动画终值属于既有视觉设计，集中定义避免多处漂移
+const qreal kStaticBlurAnimationEndValue = 0.9;
+}  // namespace
 
 Window::Window(bool enableAnimation, QScreen *screen)
     : QWidget(nullptr),
@@ -52,12 +54,24 @@ Window::Window(bool enableAnimation, QScreen *screen)
         m_blurAnimation->setTargetObject(this);
         m_blurAnimation->setPropertyName("blurOpacity");
         m_blurAnimation->setStartValue(0.0);
-        /**
-         *FIXME:
-         *  由于qt_blurImage模糊半径过大，将会导致左侧以及下方会透明，直接不透明绘制出将会存在黑边，
-         *  所以显示模糊背景时，将留点透明度，显示下层未被模糊的背景
-         */
-        m_blurAnimation->setEndValue(0.9);
+        // 静态模糊层由外部生成，保留既有 0.9 终值以遮盖边缘透明区
+        m_blurAnimation->setEndValue(kStaticBlurAnimationEndValue);
+
+        // 静态/动态有效背景共用的淡入；静态模糊层动画仍由 m_blurAnimation 独立负责
+        m_backgroundFadeAnimation = new QVariantAnimation(this);
+        m_backgroundFadeAnimation->setDuration(BACKGROUND_FADE_IN_DURATION_MS);
+        m_backgroundFadeAnimation->setEasingCurve(QEasingCurve::OutCubic);
+        connect(m_backgroundFadeAnimation, &QVariantAnimation::valueChanged, this,
+                [this](const QVariant &value)
+                {
+                    m_backgroundOpacity = value.toReal();
+                    update();
+                });
+        connect(m_backgroundFadeAnimation, &QVariantAnimation::finished, this, [this]()
+                {
+                    m_backgroundOpacity = 1.0;
+                    update();
+                });
     }
 
     m_delayRaiseTimer = new QTimer(this);
@@ -65,8 +79,9 @@ Window::Window(bool enableAnimation, QScreen *screen)
     m_delayRaiseTimer->setSingleShot(true);
     connect(m_delayRaiseTimer, &QTimer::timeout, this, [this]()
             {
-        raise();
-        KLOG_INFO() << objectName() << "delay raised"; });
+                raise();
+                KLOG_INFO() << objectName() << "delay raised";
+            });
 }
 
 Window::~Window()
@@ -78,9 +93,9 @@ void Window::setScreen(QScreen *screen)
     if (m_screen == screen)
         return;
 
-    if (m_screen)
+    if (!m_screen.isNull())
     {
-        disconnect(m_screen, &QScreen::geometryChanged,
+        disconnect(m_screen.data(), &QScreen::geometryChanged,
                    this, &Window::handleScreenGeometryChanged);
     }
 
@@ -96,43 +111,27 @@ void Window::setScreen(QScreen *screen)
     }
 
     m_screen = screen;
-    if (m_screen)
+    if (!m_screen.isNull())
         handleScreenGeometryChanged(m_screen->geometry());
 }
 
-void Window::adjustBackground(const QSize &specifySize)
+void Window::adjustBackground(const QSize &targetSize)
 {
-    if (m_background.isNull())
+    const bool fixed = m_background.mode == BackgroundMode::FixedImage;
+    if (fixed && m_background.fillWindow)
     {
-        m_scaledBackground = QImage();
-        m_blurScaledBackground = QImage();
+        m_scaledBackground = m_background.rendered;
         return;
     }
 
-    auto backgroundSize = specifySize.isValid() ? specifySize : m_screen->size();
+    // 静态路径保持 DPR 1，固定图按当前屏幕 DPR 保留物理像素细节。
+    const qreal outputDpr = fixed && m_screen ? m_screen->devicePixelRatio() : 1.0;
+    if (!m_scaledBackground.isNull() && m_cachedTargetSize == targetSize &&
+        qFuzzyCompare(m_scaledBackground.devicePixelRatio(), outputDpr))
+        return;
 
-    QSize minSize = backgroundSize;
-    QSize imageSize = m_background.size();
-
-    qreal factor = qMax(minSize.width() / (double)imageSize.width(),
-                        minSize.height() / (double)imageSize.height());
-
-    QSize newImageSize;
-    newImageSize.setWidth(qFloor(imageSize.width() * factor + 0.5));
-    newImageSize.setHeight(qFloor(imageSize.height() * factor + 0.5));
-
-    QImage backgroundScaled = m_background.scaled(newImageSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-
-    // 作为qt_blurImage的第二个参数，会将QImageData进行改动，此处应将已调整大小的图片数据拷贝一份作为参数
-    QImage tempImage = backgroundScaled.copy();
-    QImage blurImage(backgroundScaled.size(), QImage::Format_ARGB32_Premultiplied);
-    QPainter painter(&blurImage);
-
-    painter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
-    qt_blurImage(&painter, tempImage, 35, true, false);
-
-    m_scaledBackground = backgroundScaled;
-    m_blurScaledBackground = blurImage;
+    m_scaledBackground = coverScale(m_background.baseImage(), targetSize, outputDpr);
+    m_cachedTargetSize = targetSize;
 }
 
 void Window::handleScreenGeometryChanged(const QRect &geometry)
@@ -140,10 +139,97 @@ void Window::handleScreenGeometryChanged(const QRect &geometry)
     setGeometry(QRect(geometry.topLeft().x(), geometry.topLeft().y(), geometry.width(), geometry.height()));
 }
 
-void Window::setBackground(const QImage &background)
+void Window::applyBackground(const BackgroundData &background)
 {
+    if (background.mode == BackgroundMode::FixedImage && background.rendered.isNull())
+        return;
+
+    const bool modeChanged = m_background.mode != background.mode;
+    const bool backgroundChanged = m_background.baseImage().cacheKey() != background.baseImage().cacheKey();
+    if (modeChanged || backgroundChanged || background.fillWindow != m_background.fillWindow)
+        m_scaledBackground = QImage();
+
+    const bool validNewBackground = !background.baseImage().isNull();
+    // 只有要求从黑淡入时才启动动画；粗图替换精图走 Immediate，保留当前不透明度直接替换
+    const bool startFade = m_enableAnimation && validNewBackground &&
+                           (modeChanged || backgroundChanged) &&
+                           background.transition == BackgroundTransition::FadeFromBlack;
+    if (startFade)
+    {
+        stopBackgroundFade();
+        m_backgroundOpacity = 0.0;
+    }
+    else if (!validNewBackground || !m_enableAnimation || modeChanged)
+    {
+        stopBackgroundFade();
+    }
+
+    if (modeChanged)
+        stopBlurAnimation();
+
     m_background = background;
-    adjustBackground(QSize());
+
+    if (modeChanged)
+    {
+        if (m_background.mode == BackgroundMode::FixedImage || !m_blurBackground)
+            m_blurOpacity = 0;
+        else
+            m_blurOpacity = m_enableAnimation ? kStaticBlurAnimationEndValue : 1.0;
+    }
+
+    adjustBackground(size());
+
+    if (startFade && !m_scaledBackground.isNull())
+    {
+        m_backgroundFadeAnimation->setStartValue(0.0);
+        m_backgroundFadeAnimation->setEndValue(1.0);
+        m_backgroundFadeAnimation->start();
+    }
+    else if (!validNewBackground || startFade)
+    {
+        stopBackgroundFade();
+    }
+
+    update();
+}
+
+BackgroundMode Window::backgroundMode() const
+{
+    return m_background.mode;
+}
+
+void Window::stopBlurAnimation()
+{
+    if (m_animationDelayTimerID != 0)
+    {
+        killTimer(m_animationDelayTimerID);
+        m_animationDelayTimerID = 0;
+    }
+
+    if (m_blurAnimation)
+        m_blurAnimation->stop();
+}
+
+void Window::stopBackgroundFade()
+{
+    if (m_backgroundFadeAnimation)
+        m_backgroundFadeAnimation->stop();
+
+    m_backgroundOpacity = 1.0;
+}
+
+void Window::drawBackgroundImage(QPainter &painter) const
+{
+    if (m_background.mode == BackgroundMode::FixedImage && m_background.fillWindow)
+    {
+        painter.drawImage(rect(), m_scaledBackground);
+        return;
+    }
+
+    const qreal dpr = m_scaledBackground.devicePixelRatio();
+    const QPointF offset((width() - m_scaledBackground.width() / dpr) / 2.0,
+                         (height() - m_scaledBackground.height() / dpr) / 2.0);
+    painter.drawImage(offset, m_scaledBackground);
 }
 
 void Window::resizeEvent(QResizeEvent *event)
@@ -159,21 +245,33 @@ void Window::paintEvent(QPaintEvent *event)
     QPainter painter(this);
     painter.setRenderHints(QPainter::SmoothPixmapTransform | QPainter::Antialiasing);
 
-    // 绘制背景
+    // 不透明安全底色：无源图或缩放失败时不显示桌面
+    painter.fillRect(rect(), Qt::black);
+
+    // 绘制背景：物理像素尺寸换算为逻辑尺寸后居中 cover
     if (!m_scaledBackground.isNull())
     {
-        QSize imageSize = m_scaledBackground.size();
-        QSize windowSize = size();
-        QPointF drawPoint((imageSize.width() - windowSize.width()) / -2.0,
-                          (imageSize.height() - windowSize.height()) / -2.0);
+        drawBackgroundImage(painter);
 
-        painter.drawImage(drawPoint, m_scaledBackground);
-
-        if (m_blurOpacity > 0)
+        if (m_background.mode == BackgroundMode::BlurTransition &&
+            !m_background.rendered.isNull() &&
+            m_background.targetLogicalSize == size() &&
+            m_blurOpacity > 0)
         {
+            painter.save();
             painter.setOpacity(m_blurOpacity);
-            painter.drawImage(drawPoint, m_blurScaledBackground);
+            painter.drawImage(rect(), m_background.rendered);
+            painter.restore();
         }
+    }
+
+    // 通用淡入遮罩：只覆盖背景层，子控件（认证界面）不参与
+    if (m_backgroundOpacity < 1.0)
+    {
+        painter.save();
+        painter.setOpacity(1.0 - m_backgroundOpacity);
+        painter.fillRect(rect(), Qt::black);
+        painter.restore();
     }
 
     QWidget::paintEvent(event);
@@ -192,7 +290,10 @@ qreal Window::blurOpacity()
 
 void Window::setBlurOpacity(qreal blurOpacity)
 {
-    // KLOG_DEBUG() << "set blur opacity:" << blurOpacity;
+    // 固定图不参与静态过渡，忽略残留动画的写回
+    if (m_background.mode == BackgroundMode::FixedImage)
+        return;
+
     m_blurOpacity = blurOpacity;
     update();
 }
@@ -205,6 +306,10 @@ void Window::setBlurBackground(bool blur)
     }
 
     m_blurBackground = blur;
+
+    // 固定图只记录请求，不执行静态模糊动画
+    if (m_background.mode == BackgroundMode::FixedImage)
+        return;
 
     if (m_enableAnimation)
     {
