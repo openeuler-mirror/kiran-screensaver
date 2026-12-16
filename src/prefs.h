@@ -19,8 +19,10 @@
 #include <QFileSystemWatcher>
 #include <QObject>
 #include <QString>
+#include <QVariant>
 #include <QtGlobal>
 #include "config.h"
+#include "view/background-types.h"
 
 /**
  * @brief: 提供kiran-screensaver相关配置项的获取与监控
@@ -49,9 +51,17 @@ public:
     bool getCanUserSwitch() const;
     bool getEnableAnimation() const;
     bool getEnableDisplayIdleDimmed() const;
+    bool getDynamicBackgroundEnabled() const;
+    int getDynamicBackgroundBlurRadius() const;
+    int getDynamicBackgroundDownsampleFactor() const;
     QString getScreensaverTheme() const;
     QString getLockerPluginPath() const;
     QString getLockScreenBackground() const;
+
+    // 将任意配置值规范为合法的动态模糊半径，非法或越界时回退到默认值
+    static int normalizeBlurRadius(const QVariant& value);
+    // 将任意配置值规范为合法的降采样倍率，非法或越界时回退到默认值
+    static int normalizeDownsampleFactor(const QVariant& value);
 
 signals:
     void idleActivationLockChanged();
@@ -67,6 +77,7 @@ private:
     void fillMissingFromIni();
     void setupIniFileWatcher();
     void handleIniFileChanged();
+    void loadDynamicBackgroundFromIni();
 
 private slots:
     void handleGSettingsChanged(const QString& key);
@@ -82,6 +93,9 @@ private:
     bool m_idleActivationLock = true;        // 空闲时是否锁定/屏保
     bool m_idleActivationScreensaver = true; // 空闲时是否锁定
     bool m_enableDisplayIdleDimmed = false;  // 空闲时是否启用屏幕变暗
+    bool m_dynamicBackgroundEnabled;          // 是否启用动态模糊背景，构造函数按统一默认值初始化
+    int m_dynamicBackgroundBlurRadius;        // 动态模糊半径，构造函数按统一默认值初始化
+    int m_dynamicBackgroundDownsampleFactor;  // 动态模糊降采样倍率，构造函数按统一默认值初始化
     bool m_canLogout = false;        // 是否允许注销
     bool m_canUserSwitch = false;    // 是否允许用户.切换
     bool m_enableAnimation = false;  // 是否启用动画

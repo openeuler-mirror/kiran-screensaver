@@ -65,6 +65,17 @@ bool Manager::init()
     connect(m_screenManager, &ScreenManager::sigReqDeactivated, [this]()
             { m_listener->setActiveStatus(false); });
 
+    // 空闲预告取消后延迟释放抓取；新抓取停止定时器，新取消重启定时器
+    m_idleReleaseTimer.setSingleShot(true);
+    m_idleReleaseTimer.setInterval(500);
+    connect(&m_idleReleaseTimer, &QTimer::timeout, this, [this]()
+            {
+                // 屏保或锁屏接管抓取后，不再释放其抓取
+                if (m_screenManager && m_screenManager->getActive())
+                    return;
+                m_grab->releaseGrab();
+            });
+
     // 初始化DBus服务
     if (!initDBusListener())
     {
@@ -190,6 +201,9 @@ void Manager::onWatcherIdleNoticeChanged(bool isEffect, bool& handled)
             return;
         }
 
+        // 新 Grab 已建立，取消之前安排的延迟释放；抓取失败时保留原定时器
+        m_idleReleaseTimer.stop();
+
         // 电源插件后端开启了"空闲时变暗显示器"功能时，不启动空闲预告淡出动画, 避免和该功能冲突
         if (!m_prefs->getEnableDisplayIdleDimmed())
         {
@@ -214,9 +228,8 @@ void Manager::onWatcherIdleNoticeChanged(bool isEffect, bool& handled)
             // 复位屏幕的淡出效果
             m_fade->reset();
 
-            // 取消预告通知,释放抓取输入设备
-            QTimer::singleShot(500, [this]()
-                               { m_grab->releaseGrab(); });
+            // 重启延迟释放，以最后一次取消为准
+            m_idleReleaseTimer.start();
         }
         handled = true;
     }
@@ -288,11 +301,21 @@ void Manager::handleListenerLock()
 {
     if (m_screenManager->getActive())
     {
-        // 屏保已被激活,显示锁定框
         if (m_screenManager->getLockActive())
         {
-            m_screenManager->setLockActive(true);
+            return;
         }
+
+        // 屏保已激活但尚未锁定（如空闲时仅启用屏保）：
+        // 先完成锁定，成功后才能显示认证框，避免失败时误报已锁定
+        if (!m_screenManager->setLockActive(true))
+        {
+            KLOG_WARNING() << "can't activate locker when screensaver is active";
+            return;
+        }
+
+        m_screenManager->setLockVisible(true);
+        return;
     }
     else
     {
@@ -300,7 +323,12 @@ void Manager::handleListenerLock()
         if (m_listener->setActiveStatus(true))
         {
             // 显示出锁定框
-            m_screenManager->setLockActive(true);
+            if (!m_screenManager->setLockActive(true))
+            {
+                KLOG_WARNING() << "can't activate locker after screensaver activated";
+                return;
+            }
+
             m_screenManager->setLockVisible(true);
         }
         else

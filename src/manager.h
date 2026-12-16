@@ -16,6 +16,7 @@
 #define KIRAN_SCREENSAVER_SRC_MANAGER_H_
 
 #include <QObject>
+#include <QTimer>
 
 class KiranAdaptor;
 namespace Kiran
@@ -57,6 +58,8 @@ private:
     Listener* m_listener = nullptr;
     KiranAdaptor* m_kiranAdaptor = nullptr;
     ScreenManager* m_screenManager = nullptr;
+    // 空闲预告取消后延迟释放抓取的定时器；新抓取停止它，新取消重启它。
+    QTimer m_idleReleaseTimer;
 };
 }  // namespace ScreenSaver
 }  // namespace Kiran

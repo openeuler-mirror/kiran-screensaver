@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  旧版本 screensaver schema（不含 dynamic-background-* 键），
+  用于验证旧 schema 存在但缺新键时保持静态默认且不报错。
+-->
+<schemalist>
+    <schema id="com.kylinsec.kiran.screensaver" path="/com/kylinsec/kiran/screensaver/">
+        <key name="screensaver-locker" type="s">
+            <default>"/usr/lib64/kiran-screensaver/libkiran-screensaver-dialog.so"</default>
+        </key>
+
+        <key name="split-screensaver-and-lock" type="b">
+            <default>false</default>
+            <description>Whether to split screensaver and lock</description>
+        </key>
+
+        <key name="idle-activation-lock" type="b">
+            <default>true</default>
+            <description>Idle whether to lock the screen</description>
+        </key>
+
+        <key name="idle-activation-screensaver" type="b">
+            <default>true</default>
+            <description>Idle whether to show screensaver</description>
+        </key>
+
+        <key name="can-logout" type="b">
+            <default>true</default>
+            <description>Whether permission to log out is granted</description>
+        </key>
+
+        <key name="can-user-switch" type="b">
+            <default>true</default>
+            <description>Whether to allow switching users</description>
+        </key>
+
+        <key name="enable-animation" type="b">
+            <default>true</default>
+            <description>Whether to enable animation</description>
+        </key>
+
+        <key name="screensaver-theme" type="s">
+            <default>"classical"</default>
+            <description>Screensaver Theme(classical/xembed-$(xscreensaver-name))</description>
+        </key>
+    </schema>
+</schemalist>

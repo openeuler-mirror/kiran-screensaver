@@ -17,7 +17,6 @@
 
 #include <QObject>
 
-
 /**
  * @brief: 提供屏幕淡出相关封装的接口
  */
@@ -31,6 +30,8 @@ class Fade : public QObject
     Q_OBJECT
 public:
     explicit Fade(QObject* parent = nullptr);
+    // 注入淡出实现并接管其所有权；传入 nullptr 时按 FadeXrandr → FadeGamma 探测创建。
+    explicit Fade(FadeInterface* fadeInterface, QObject* parent = nullptr);
     ~Fade() override;
 
 public:

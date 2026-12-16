@@ -27,8 +27,17 @@
 using namespace Kiran::ScreenSaver;
 
 Fade::Fade(QObject *parent)
-    : QObject(parent)
+    : Fade(nullptr, parent)
 {
+}
+
+Fade::Fade(FadeInterface *fadeInterface, QObject *parent)
+    : QObject(parent),
+      m_fadeInterface(fadeInterface)
+{
+    if (m_fadeInterface != nullptr)
+        return;
+
     if (FadeXrandr::checkForSupport())
     {
         m_fadeInterface = new FadeXrandr();

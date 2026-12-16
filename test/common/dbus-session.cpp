@@ -40,26 +40,39 @@ bool DBusSession::initDBusSession()
     // dbus-daemon 会把地址作为一行写到 stdout，waitForReadyRead 一有数据就返回，
     // 10s 只是异常情况下的上界
     const int kAddressTimeoutMs = 10000;
-    QByteArray dbusAddress;
-    if (process->waitForReadyRead(kAddressTimeoutMs))
+    if (!process->waitForReadyRead(kAddressTimeoutMs))
     {
-        dbusAddress = process->readAllStandardOutput().trimmed();
-    }
-
-    if (dbusAddress.isEmpty())
-    {
-        qCritical() << "Failed to read dbus address";
-        // process 析构时会 kill 掉已启动的 dbus-daemon，避免遗留
+        qCritical() << "dbus-daemon did not print a session address";
+        process->kill();
+        process->waitForFinished(1000);
         return false;
     }
 
     dbusSessionProcess = process.take();
+    const QByteArray dbusAddress = dbusSessionProcess->readLine().trimmed();
+    if (dbusAddress.isEmpty())
+    {
+        qCritical() << "dbus-daemon returned an empty session address";
+        dbusSessionProcess->kill();
+        dbusSessionProcess->waitForFinished(1000);
+        delete dbusSessionProcess;
+        dbusSessionProcess = nullptr;
+        return false;
+    }
+
     qAddPostRoutine(+[]()
                     {
                         if (dbusSessionProcess)
                         {
-                            dbusSessionProcess->kill();
+                            QProcess* processToStop = dbusSessionProcess;
                             dbusSessionProcess = nullptr;
+                            processToStop->terminate();
+                            if (!processToStop->waitForFinished(1000))
+                            {
+                                processToStop->kill();
+                                processToStop->waitForFinished(1000);
+                            }
+                            delete processToStop;
                         }
                     });
 
