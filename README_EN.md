@@ -68,19 +68,19 @@ The GSettings schema is `com.kylinsec.kiran.screensaver`, path `/com/kylinsec/ki
 | `screensaver-theme` | string | `classical` | Screensaver theme, `classical` or `xembed-<xscreensaver name>` |
 | `dynamic-background-enabled` | bool | `false` | Use the dynamic captured-and-blurred background |
 | `dynamic-background-blur-radius` | int | `35` | Blur radius shared by static and dynamic backgrounds, 1–100 |
-| `dynamic-background-downsample-factor` | int | `4` | Downsample factor for refined static and dynamic blur, 1–8 |
+| `dynamic-bg-downsample` | int | `4` | Downsample factor for refined static and dynamic blur, 1–8 |
 
 Example:
 
 ```bash
 gsettings set com.kylinsec.kiran.screensaver dynamic-background-enabled true
 gsettings set com.kylinsec.kiran.screensaver dynamic-background-blur-radius 24
-gsettings set com.kylinsec.kiran.screensaver dynamic-background-downsample-factor 4
+gsettings set com.kylinsec.kiran.screensaver dynamic-bg-downsample 4
 ```
 
 ### ini fallback when GSettings is unavailable
 
-If the schema is not installed, configuration falls back to `/etc/kiran-screensaver.ini` using the camelCase form of the same keys (for example `dynamicBackgroundEnabled`, `dynamicBackgroundBlurRadius`, `dynamicBackgroundDownsampleFactor`). Keys missing from the file fall back to their defaults; booleans accept only `true`/`false` (case-insensitive), and any other spelling is treated as `false`.
+If the schema is not installed, configuration falls back to `/etc/kiran-screensaver.ini` using the camelCase form of the same keys (for example `dynamicBackgroundEnabled`, `dynamicBackgroundBlurRadius`, `dynamicBgDownsample`). Keys missing from the file fall back to their defaults; booleans accept only `true`/`false` (case-insensitive), and any other spelling is treated as `false`.
 
 ## Lock-screen backgrounds
 
