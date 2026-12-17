@@ -373,6 +373,7 @@ void Listener::handleDBusNameOwnerChanged(const QString &name,
     {
         if (iter->connection != name)
         {
+            ++iter;
             continue;
         }
 
