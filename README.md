@@ -68,19 +68,19 @@ GSettings schema 为 `com.kylinsec.kiran.screensaver`，路径 `/com/kylinsec/ki
 | `screensaver-theme` | string | `classical` | 屏保主题，`classical` 或 `xembed-<xscreensaver 名称>` |
 | `dynamic-background-enabled` | bool | `false` | 是否使用动态截图模糊背景 |
 | `dynamic-background-blur-radius` | int | `35` | 静态和动态背景共用的模糊半径，取值 1–100 |
-| `dynamic-background-downsample-factor` | int | `4` | 静态和动态精细模糊图的降采样倍率，取值 1–8 |
+| `dynamic-bg-downsample` | int | `4` | 静态和动态精细模糊图的降采样倍率，取值 1–8 |
 
 修改示例：
 
 ```bash
 gsettings set com.kylinsec.kiran.screensaver dynamic-background-enabled true
 gsettings set com.kylinsec.kiran.screensaver dynamic-background-blur-radius 24
-gsettings set com.kylinsec.kiran.screensaver dynamic-background-downsample-factor 4
+gsettings set com.kylinsec.kiran.screensaver dynamic-bg-downsample 4
 ```
 
 ### GSettings 不可用时的 ini 兜底
 
-系统未安装该 schema 时，配置回退到 `/etc/kiran-screensaver.ini`，键名使用同义的 camelCase（例如 `dynamicBackgroundEnabled`、`dynamicBackgroundBlurRadius`、`dynamicBackgroundDownsampleFactor`）。文件中缺失的键按默认值回填；布尔值只接受 `true`/`false`（不区分大小写），其他写法按 `false` 处理。
+系统未安装该 schema 时，配置回退到 `/etc/kiran-screensaver.ini`，键名使用同义的 camelCase（例如 `dynamicBackgroundEnabled`、`dynamicBackgroundBlurRadius`、`dynamicBgDownsample`）。文件中缺失的键按默认值回填；布尔值只接受 `true`/`false`（不区分大小写），其他写法按 `false` 处理。
 
 ## 锁屏背景
 

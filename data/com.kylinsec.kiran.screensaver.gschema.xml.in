@@ -62,7 +62,7 @@
         </key>
 
         <!-- 背景精细模糊工作图的降采样倍率；1 表示原分辨率，4 表示宽高各 1/4 -->
-        <key name="dynamic-background-downsample-factor" type="i">
+        <key name="dynamic-bg-downsample" type="i">
             <default>4</default>
             <range min="1" max="8"/>
             <description>Downsample factor for refined static and dynamic background blur</description>

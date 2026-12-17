@@ -90,7 +90,7 @@ QByteArray iniText(const QString& enabledValue, const QString& radiusValue,
     if (!radiusValue.isNull())
         content += "dynamicBackgroundBlurRadius=" + radiusValue.toUtf8() + "\n";
     if (!downsampleValue.isNull())
-        content += "dynamicBackgroundDownsampleFactor=" + downsampleValue.toUtf8() + "\n";
+        content += "dynamicBgDownsample=" + downsampleValue.toUtf8() + "\n";
     return content;
 }
 
@@ -176,7 +176,7 @@ int runNewSchemaReadAndChange()
     QGSettings settings(QByteArrayLiteral("com.kylinsec.kiran.screensaver"), QByteArray());
     settings.set(QStringLiteral("dynamicBackgroundEnabled"), QVariant(true));
     settings.set(QStringLiteral("dynamicBackgroundBlurRadius"), QVariant(42));
-    settings.set(QStringLiteral("dynamicBackgroundDownsampleFactor"), QVariant(2));
+    settings.set(QStringLiteral("dynamicBgDownsample"), QVariant(2));
 
     Prefs* prefs = Prefs::getInstance();
     CHILD_CHECK(prefs->init());
@@ -188,7 +188,7 @@ int runNewSchemaReadAndChange()
     settings.set(QStringLiteral("dynamicBackgroundBlurRadius"), QVariant(50));
     CHILD_CHECK(waitForPrefs(prefs, true, 50, 2000));
 
-    settings.set(QStringLiteral("dynamicBackgroundDownsampleFactor"), QVariant(6));
+    settings.set(QStringLiteral("dynamicBgDownsample"), QVariant(6));
     QElapsedTimer factorTimer;
     factorTimer.start();
     while (prefs->getDynamicBackgroundDownsampleFactor() != 6 && factorTimer.elapsed() < 2000)
