@@ -46,7 +46,7 @@
 #define KEY_SCREENSAVER_THEME "screensaverTheme"
 #define KEY_DYNAMIC_BACKGROUND_ENABLED "dynamicBackgroundEnabled"
 #define KEY_DYNAMIC_BACKGROUND_BLUR_RADIUS "dynamicBackgroundBlurRadius"
-#define KEY_DYNAMIC_BACKGROUND_DOWNSAMPLE_FACTOR "dynamicBackgroundDownsampleFactor"
+#define KEY_DYNAMIC_BACKGROUND_DOWNSAMPLE_FACTOR "dynamicBgDownsample"
 
 #define SCHEMA_KIRAN_POWER "com.kylinsec.kiran.power"
 #define KEY_ENABLE_DISPLAY_IDLE_DIMMED "enableDisplayIdleDimmed"

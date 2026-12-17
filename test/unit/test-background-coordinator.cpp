@@ -43,7 +43,7 @@ const char kScreensaverSchema[] = "com.kylinsec.kiran.screensaver";
 const char kAppearanceSchema[] = "com.kylinsec.kiran.appearance";
 const char kDynamicEnabledKey[] = "dynamic-background-enabled";
 const char kDynamicRadiusKey[] = "dynamic-background-blur-radius";
-const char kDynamicDownsampleKey[] = "dynamic-background-downsample-factor";
+const char kDynamicDownsampleKey[] = "dynamic-bg-downsample";
 const char kLockScreenBackgroundKey[] = "lock-screen-background";
 
 ScreenInfo makeScreen(ScreenToken token, const QRect& geometry, qreal dpr = 1.0)
