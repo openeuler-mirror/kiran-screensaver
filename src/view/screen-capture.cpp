@@ -131,6 +131,52 @@ bool validateCaptureImage(const QImage& image, const ScreenInfo& screen, QString
            validateCapturedSize(image, expected, error);
 }
 
+QImage cropScreenFromVirtualDesktop(const QImage& image, const ScreenInfo& screen, QString& error)
+{
+    error.clear();
+
+    QScreen* target = screen.screen;
+    if (target == nullptr)
+    {
+        error = QStringLiteral("target screen is null");
+        return QImage();
+    }
+
+    const qreal dpr = screen.devicePixelRatio;
+    const QRect virtualGeometry = target->virtualGeometry();
+    const QSize virtualPixels(qRound(virtualGeometry.width() * dpr),
+                              qRound(virtualGeometry.height() * dpr));
+    if (qAbs(image.width() - virtualPixels.width()) > kPixelTolerance ||
+        qAbs(image.height() - virtualPixels.height()) > kPixelTolerance)
+    {
+        error = QStringLiteral("captured image %1x%2 is not the virtual desktop %3x%4")
+                    .arg(image.width())
+                    .arg(image.height())
+                    .arg(virtualPixels.width())
+                    .arg(virtualPixels.height());
+        return QImage();
+    }
+
+    const QRect localGeometry = screen.geometry.translated(-virtualGeometry.topLeft());
+    const QRect screenRect(qRound(localGeometry.x() * dpr),
+                           qRound(localGeometry.y() * dpr),
+                           qRound(localGeometry.width() * dpr),
+                           qRound(localGeometry.height() * dpr));
+    if (!image.rect().contains(screenRect))
+    {
+        error = QStringLiteral("screen rect (%1,%2 %3x%4) is outside captured image %5x%6")
+                    .arg(screenRect.x())
+                    .arg(screenRect.y())
+                    .arg(screenRect.width())
+                    .arg(screenRect.height())
+                    .arg(image.width())
+                    .arg(image.height());
+        return QImage();
+    }
+
+    return image.copy(screenRect);
+}
+
 CaptureResult ScreenCapture::capture(const ScreenInfo& screen)
 {
     CaptureResult result;
@@ -172,7 +218,8 @@ CaptureResult ScreenCapture::capture(const ScreenInfo& screen)
                  << "expected" << expected
                  << "estimatedBytes" << qint64(expected.width()) * expected.height() * 4;
 
-    // grabWindow(0) 抓取本屏 root；显式区域参数是屏内相对坐标
+    // Qt 5.9 起 grabWindow(0) 抓取本屏 root，更早版本（QTBUG-58110）会返回整块虚拟桌面，
+    // 由下方尺寸校验后的按屏裁剪兼容。显式区域参数是屏内相对坐标
     const QPixmap pixmap = screen.screen->grabWindow(0);
     if (pixmap.isNull())
     {
@@ -190,6 +237,30 @@ CaptureResult ScreenCapture::capture(const ScreenInfo& screen)
                            .arg(expected.width())
                            .arg(expected.height());
         return result;
+    }
+
+    // 旧 Qt 的 xcb grabWindow(0) 会返回整块虚拟桌面：尺寸与期望不一致先记录，再尝试按本屏裁剪；
+    // 裁剪失败也记录，最终仍由下方 validateCapturedSize 判定是否可用
+    if (qAbs(image.width() - expected.width()) > kPixelTolerance ||
+        qAbs(image.height() - expected.height()) > kPixelTolerance)
+    {
+        KLOG_INFO() << "captured image size mismatch for screen token" << screen.token
+                    << "actual" << image.size()
+                    << "expected" << expected;
+
+        QString cropError;
+        const QImage cropped = cropScreenFromVirtualDesktop(image, screen, cropError);
+        if (cropped.isNull())
+        {
+            KLOG_WARNING() << "crop screen from virtual desktop failed for screen token" << screen.token
+                           << ":" << cropError;
+        }
+        else
+        {
+            image = cropped;
+            KLOG_INFO() << "cropped screen from virtual desktop for screen token" << screen.token
+                        << "size" << image.size();
+        }
     }
 
     // 保留天然不透明的 RGB32，避免粗图和精修重复扫描原图。其余输入保留透明度供校验。
