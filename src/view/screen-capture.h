@@ -57,6 +57,10 @@ QSize expectedPixelSize(const ScreenInfo& screen);
 // 校验截图是否对应该屏：参数合法、图像非空、物理尺寸单轴误差不超过 1px
 bool validateCaptureImage(const QImage& image, const ScreenInfo& screen, QString& error);
 
+// 旧 Qt（QTBUG-58110）的 xcb QScreen::grabWindow(0) 会返回整块虚拟桌面而非本屏：
+// 仅当 image 是整桌面抓图时按本屏矩形裁剪并返回本屏图像；不满足条件返回空图并在 error 说明原因
+QImage cropScreenFromVirtualDesktop(const QImage& image, const ScreenInfo& screen, QString& error);
+
 // 截图接口，仅允许在 GUI 线程同步调用；调用方保证传入当前有效的屏幕快照
 class ScreenCapture
 {

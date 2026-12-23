@@ -119,6 +119,24 @@ bool imageHasSolidColor(const QImage& image, const QColor& expected)
 
     return true;
 }
+
+// 合成“整块虚拟桌面”抓图：左半红色、右半蓝色，用于校验按屏裁剪的内容归属
+QImage makeDesktopImage(const QSize& size)
+{
+    QImage image(size, QImage::Format_RGB32);
+    image.fill(QColor(0xff, 0x22, 0x00));
+
+    const int half = size.width() / 2;
+    QPainter painter(&image);
+    painter.fillRect(QRect(half, 0, size.width() - half, size.height()), QColor(0x00, 0x66, 0xcc));
+    return image;
+}
+
+// 由虚拟桌面坐标系中的相对矩形构造 QScreen::geometry() 坐标
+QRect screenGeometryFromVirtualDesktop(const QRect& virtualGeometry, const QRect& localGeometry)
+{
+    return localGeometry.translated(virtualGeometry.topLeft());
+}
 }  // namespace
 
 class TestScreenCapture : public QObject
@@ -132,6 +150,10 @@ private slots:
     void testMatchingSizeSucceeds();
     void testOnePixelRoundingTolerance();
     void testSizeMismatchFails();
+    void testCropScreenFromVirtualDesktop();
+    void testCropScreenFromVirtualDesktopWithDpr();
+    void testCropScreenFromVirtualDesktopRejectsNonDesktop();
+    void testCropScreenFromVirtualDesktopRejectsOutsideRect();
     void testXcbCaptureMatchesScreen();
     void testXcbCaptureContent();
 };
@@ -303,6 +325,114 @@ void TestScreenCapture::testSizeMismatchFails()
                  qPrintable(QStringLiteral("size %1 should be rejected").arg(sizeText(size))));
         QVERIFY(!error.isEmpty());
     }
+}
+
+void TestScreenCapture::testCropScreenFromVirtualDesktop()
+{
+    QScreen* primary = QGuiApplication::primaryScreen();
+    QVERIFY(primary != nullptr);
+    const QRect virtualGeometry = primary->virtualGeometry();
+    QVERIFY(virtualGeometry.width() >= 4 && virtualGeometry.height() >= 2);
+
+    const QImage desktopImage = makeDesktopImage(virtualGeometry.size());
+    const int half = virtualGeometry.width() / 2;
+
+    // 右半屏：从整桌面抓图中裁出右半边（蓝色）
+    ScreenInfo right;
+    right.token = 2;
+    right.screen = primary;
+    right.geometry = screenGeometryFromVirtualDesktop(
+        virtualGeometry, QRect(half, 0, virtualGeometry.width() - half, virtualGeometry.height()));
+    right.devicePixelRatio = 1.0;
+
+    QString error;
+    const QImage rightCropped = cropScreenFromVirtualDesktop(desktopImage, right, error);
+    QVERIFY2(!rightCropped.isNull(), qPrintable(error));
+    QVERIFY(error.isEmpty());
+    QCOMPARE(rightCropped.size(), right.geometry.size());
+    QVERIFY(imageHasSolidColor(rightCropped, QColor(0x00, 0x66, 0xcc)));
+
+    // 左半屏：裁出左半边（红色）
+    ScreenInfo left;
+    left.token = 1;
+    left.screen = primary;
+    left.geometry = screenGeometryFromVirtualDesktop(
+        virtualGeometry, QRect(0, 0, half, virtualGeometry.height()));
+    left.devicePixelRatio = 1.0;
+
+    const QImage leftCropped = cropScreenFromVirtualDesktop(desktopImage, left, error);
+    QVERIFY2(!leftCropped.isNull(), qPrintable(error));
+    QCOMPARE(leftCropped.size(), left.geometry.size());
+    QVERIFY(imageHasSolidColor(leftCropped, QColor(0xff, 0x22, 0x00)));
+}
+
+void TestScreenCapture::testCropScreenFromVirtualDesktopWithDpr()
+{
+    QScreen* primary = QGuiApplication::primaryScreen();
+    QVERIFY(primary != nullptr);
+    const QRect virtualGeometry = primary->virtualGeometry();
+    QVERIFY(virtualGeometry.width() >= 4 && virtualGeometry.height() >= 2);
+
+    // 逻辑几何与整桌面抓图的物理像素为 2 倍关系
+    const QSize desktopPixels(virtualGeometry.width() * 2, virtualGeometry.height() * 2);
+    const QImage desktopImage = makeDesktopImage(desktopPixels);
+    const int half = virtualGeometry.width() / 2;
+
+    ScreenInfo right;
+    right.token = 2;
+    right.screen = primary;
+    right.geometry = screenGeometryFromVirtualDesktop(
+        virtualGeometry, QRect(half, 0, virtualGeometry.width() - half, virtualGeometry.height()));
+    right.devicePixelRatio = 2.0;
+
+    QString error;
+    const QImage cropped = cropScreenFromVirtualDesktop(desktopImage, right, error);
+    QVERIFY2(!cropped.isNull(), qPrintable(error));
+    QCOMPARE(cropped.size(), QSize(right.geometry.width() * 2, right.geometry.height() * 2));
+    QVERIFY(imageHasSolidColor(cropped, QColor(0x00, 0x66, 0xcc)));
+}
+
+void TestScreenCapture::testCropScreenFromVirtualDesktopRejectsNonDesktop()
+{
+    QScreen* primary = QGuiApplication::primaryScreen();
+    QVERIFY(primary != nullptr);
+    const QRect virtualGeometry = primary->virtualGeometry();
+    QVERIFY(virtualGeometry.width() >= 4 && virtualGeometry.height() >= 2);
+
+    // 图像尺寸不是整块虚拟桌面（只有一半宽）：不能按整桌面裁剪
+    ScreenInfo info;
+    info.token = 1;
+    info.screen = primary;
+    info.geometry = screenGeometryFromVirtualDesktop(
+        virtualGeometry, QRect(0, 0, virtualGeometry.width() / 2, virtualGeometry.height()));
+    info.devicePixelRatio = 1.0;
+
+    const QImage halfImage = makeDesktopImage(info.geometry.size());
+    QString error;
+    QVERIFY(cropScreenFromVirtualDesktop(halfImage, info, error).isNull());
+    QVERIFY(!error.isEmpty());
+}
+
+void TestScreenCapture::testCropScreenFromVirtualDesktopRejectsOutsideRect()
+{
+    QScreen* primary = QGuiApplication::primaryScreen();
+    QVERIFY(primary != nullptr);
+    const QRect virtualGeometry = primary->virtualGeometry();
+    QVERIFY(virtualGeometry.width() >= 4 && virtualGeometry.height() >= 2);
+
+    const QImage desktopImage = makeDesktopImage(virtualGeometry.size());
+
+    // 声明的屏幕矩形超出整桌面抓图范围：拒绝裁剪
+    ScreenInfo info;
+    info.token = 3;
+    info.screen = primary;
+    info.geometry = screenGeometryFromVirtualDesktop(
+        virtualGeometry, QRect(virtualGeometry.width(), 0, 100, virtualGeometry.height()));
+    info.devicePixelRatio = 1.0;
+
+    QString error;
+    QVERIFY(cropScreenFromVirtualDesktop(desktopImage, info, error).isNull());
+    QVERIFY(!error.isEmpty());
 }
 
 void TestScreenCapture::testXcbCaptureMatchesScreen()
